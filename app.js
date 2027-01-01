@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 't4-1';
+const VERSION = 't5-1';
 const $ = id => document.getElementById(id);
 const yen = n => Number(n).toLocaleString('ja-JP');
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -66,11 +66,37 @@ function render() {
   $('item').value = form.item;
   $('save').textContent = editing ? '直す' : '保存';
   $('chips').hidden = !!editing || !templates.length;
+  renderNoSpend();
+}
+
+/** 今日の記録がまだないときだけ、空いている金額の欄に出す。押すと21:30の催促が来ない。 */
+let noSpendBusy = false;
+function renderNoSpend() {
+  const t = summary && summary.today, b = $('noSpend');
+  b.hidden = !t || t.date !== Core.day() || t.count > 0 || !!form.amount || !!editing || form.dayMode !== 'today' || !!$('lcdNote').textContent || outbox.all().length > 0;
+  if (b.hidden) return;
+  b.textContent = noSpendBusy ? '送信している' : t.noSpend ? '支出なしを取り消す' : '今日は支出なし';
+  b.disabled = noSpendBusy; b.classList.toggle('busy', noSpendBusy);
+}
+
+async function toggleNoSpend() {
+  const on = !summary.today.noSpend, date = Core.day();
+  noSpendBusy = true; renderNoSpend();
+  const r = await Core.call(link, 'nospend.set', { date, on });
+  noSpendBusy = false;
+  if (r.ok) {
+    setSummary(r.data.summary);
+    onTape = { entry: { id: '' }, text: `${shortDate(date)} ${on ? '支出なし' : '支出なしを取り消した'}`, mark: on ? '記録済' : '取消', kind: on ? 'done' : 'wait' };
+    stamped = ''; paintTape(true);
+  } else if (r.error.code === 'UNAUTHORIZED') return keyDead();
+  else if (!form.amount && !editing) warn(problemText(r.error, 'もう一度押す'));
+  renderNoSpend();
 }
 
 /** calm は注意ではない知らせ。 */
 function note(text, calm) {
   $('lcdNote').textContent = text; $('lcdNote').classList.toggle('calm', !!calm);
+  renderNoSpend();
 }
 
 /** 先へ進めないときの注意。見る場所も揺らす。 */
@@ -226,7 +252,7 @@ function paintTape(feed) {
   // 履歴を見ている間に変わった分は、入力画面に戻ったときに押す
   const key = t ? t.entry.id + t.mark : '', fresh = t && key !== stamped && !$('entry').hidden;
   if (fresh) stamped = key;
-  if (t) { $('tapeText').textContent = label(t.entry); $('stamp').textContent = t.mark; $('stamp').className = 'stamp ' + t.kind; }
+  if (t) { $('tapeText').textContent = t.text || label(t.entry); $('stamp').textContent = t.mark; $('stamp').className = 'stamp ' + t.kind; }
   else $('tapeText').textContent = who ? `${who}の家計簿${env === 'test' ? '（テスト）' : ''}` : '金額を入れて、ジャンルを選んで、保存';
   if (feed) Motion.feed($('tapeMain'));
   if (fresh) {
@@ -252,6 +278,7 @@ function rollSum(el, s) {
 function renderSum() {
   const left = outbox.all().length;
   const el = $('tapeSum');
+  renderNoSpend();
   el.classList.toggle('warn', !editing && ((left > 0 && !sending) || twins.length > 0));
   $('tapeGo').textContent = editing ? 'やめる' : '履歴・精算 ›';
   const sums = !editing && !(left && !sending) && !twins.length && summary;
@@ -306,6 +333,7 @@ document.querySelectorAll('[data-field]').forEach(g => g.addEventListener('click
 document.querySelectorAll('[data-day]').forEach(b => b.addEventListener('click', () => { form.item = $('item').value; form.dayMode = b.dataset.day; render(); }));
 $('date').addEventListener('change', e => { if (e.target.value) { form.item = $('item').value; form.dayMode = 'custom'; form.date = e.target.value; render(); } });
 $('save').addEventListener('click', save);
+$('noSpend').addEventListener('click', toggleNoSpend);
 $('item').addEventListener('input', () => { form.item = $('item').value; });
 $('item').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); });
 document.addEventListener('keydown', e => {
