@@ -45,9 +45,9 @@
 
 <!-- 入力 -->
 <main id="entry" hidden>
-  <button id="tape" aria-haspopup="dialog">
+  <button id="tape">
     <span id="tapeMain"><span id="tapeText"></span><span id="stamp" hidden></span></span>
-    <span id="tapeSum"></span>
+    <span id="tapeFoot"><span id="tapeSum"></span><span id="tapeGo">履歴 ›</span></span>
   </button>
 
   <div class="row when">
@@ -62,6 +62,8 @@
   </div>
 
   <output id="lcd" aria-live="off"><span id="lcdNote"></span><span id="amount">0</span><span class="yen">円</span></output>
+
+  <div id="chips" role="group" aria-label="テンプレート" hidden></div>
 
   <div class="cats" role="group" aria-label="ジャンル" data-field="category">
     <button data-v="食費">食費</button><button data-v="日用品">日用品</button><button data-v="交通費">交通費</button>
@@ -94,15 +96,42 @@
   </div>
 </main>
 
-<dialog id="panel" aria-labelledby="panelTitle">
-  <h2 id="panelTitle">この端末の記録</h2>
-  <ul id="list"></ul>
-  <button id="resend" class="plain" hidden>まとめて再送する</button>
-  <dl id="about"></dl>
-  <button id="closePanel" class="plain">閉じる</button>
+<!-- 履歴・テンプレート・この端末 -->
+<main id="history" hidden>
+  <div class="bar">
+    <button id="back" class="key">入力へ</button>
+    <div class="seg" role="group" aria-label="表示" id="tabs">
+      <button data-tab="list">履歴</button><button data-tab="tpl">テンプレート</button><button data-tab="device">この端末</button>
+    </div>
+  </div>
+  <div id="notice" role="status" hidden><span id="noticeText"></span><button id="noticeDo" class="key" hidden></button></div>
+
+  <section data-view="list">
+    <div class="bar month">
+      <button id="prevMonth" class="key" aria-label="前の月">‹</button>
+      <div id="monthHead"><strong id="monthText"></strong><span id="monthSum"></span></div>
+      <button id="nextMonth" class="key" aria-label="次の月">›</button>
+    </div>
+    <input id="search" type="search" enterkeyhint="search" maxlength="50" autocomplete="off" placeholder="全期間から探す（品名・ジャンル・金額）" aria-label="全期間から探す">
+    <div id="rows" class="scroll"></div>
+  </section>
+  <section data-view="tpl"><div id="tplRows" class="scroll"></div></section>
+  <section data-view="device"><dl id="about"></dl></section>
+</main>
+
+<dialog id="tplDialog" aria-labelledby="tplTitle">
+  <h2 id="tplTitle">テンプレートにする</h2>
+  <p id="tplWhat"></p>
+  <label for="tplName">ボタンの名前（12文字まで）</label>
+  <input id="tplName" maxlength="12" autocomplete="off" enterkeyhint="done">
+  <label class="check"><input id="tplAmount" type="checkbox"> <span id="tplAmountText"></span></label>
+  <p id="tplNote" role="alert"></p>
+  <button id="tplSave" class="plain">テンプレートを保存</button>
+  <button id="tplCancel" class="link">やめる</button>
 </dialog>
 
 <script src="core.js"></script>
 <script src="app.js"></script>
+<script src="history.js"></script>
 </body>
 </html>

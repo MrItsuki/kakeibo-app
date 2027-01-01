@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 't2-3';
+const VERSION = 't3-1';
 const $ = id => document.getElementById(id);
 const yen = n => Number(n).toLocaleString('ja-JP');
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -32,13 +32,14 @@ function loadLink() {
 }
 
 function show(id) {
-  ['guide', 'connect', 'entry'].forEach(x => { $(x).hidden = x !== id; });
+  ['guide', 'connect', 'entry', 'history'].forEach(x => { $(x).hidden = x !== id; });
 }
 
 // ---- 入力 ----
 const blank = () => ({ amount: '', dayMode: 'today', date: '', payer: 'いつき', for: '二人共通', category: '', settle: 'あとで精算', item: '' });
 let form = blank();
 let editId = null;
+let editing = null; // 保存済みの記録を直しているとき { seen: 直す前の記録, kept: 途中だった入力, month: 戻る月 }
 
 const formDate = () => form.dayMode === 'today' ? Core.day() : form.dayMode === 'yesterday' ? Core.day(-1) : form.date;
 const shortDate = d => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
@@ -54,6 +55,8 @@ function render() {
   const own = form.payer === form.for;
   $('settleSeg').hidden = own; $('noSettle').hidden = !own;
   $('item').value = form.item;
+  $('save').textContent = editing ? '直す' : '保存';
+  $('chips').hidden = !!editing || !templates.length;
 }
 
 function note(text) {
@@ -73,24 +76,89 @@ function press(k) {
 
 function save() {
   form.item = $('item').value;
+  if ($('save').disabled) return;
   if (!form.amount) return note('金額を入れる');
   if (!form.category) return note('ジャンルを選ぶ');
   const entry = {
-    id: editId || crypto.randomUUID(), date: formDate(), amount: Number(form.amount), payer: form.payer, for: form.for,
+    id: editing ? editing.seen.id : editId || crypto.randomUUID(), date: formDate(), amount: Number(form.amount), payer: form.payer, for: form.for,
     category: form.category, item: form.item, settle: form.payer === form.for ? null : form.settle
   };
+  if (editing) return saveEdit(entry);
   try { outbox.put({ entry, state: 'waiting', at: Date.now() }); }
   catch (e) { return note('この端末に保存できない。空き容量を確認する'); } // 入力は残したまま
   editId = null;
   form = blank(); note(''); render();
   $('item').blur();
-  recent.unshift({ entry, state: 'waiting' }); recent.length = Math.min(recent.length, 10);
+  lastId = entry.id;
   tape(entry, '受付', 'wait', true);
   send();
 }
 
+// ---- 保存済みの記録を直す ----
+const amountForm = e => ({
+  amount: String(e.amount), dayMode: e.date === Core.day() ? 'today' : e.date === Core.day(-1) ? 'yesterday' : 'custom', date: e.date,
+  payer: e.payer, for: e.for, category: e.category, settle: e.settle === 'その場で精算済み' ? e.settle : 'あとで精算', item: e.item
+});
+
+function startEdit(e, month) {
+  form.item = $('item').value;
+  editing = { seen: e, kept: { form, editId }, month };
+  form = amountForm(e);
+  show('entry'); note(''); render(); paintTape();
+}
+
+/** 途中だった入力に戻す。 */
+function endEdit() {
+  form = editing.kept.form; editId = editing.kept.editId; editing = null;
+  note(''); render(); paintTape();
+}
+
+/** 直すのは返事を待つ。つながらなければ入力を残すので、もう一度「直す」を押せばよい。 */
+async function saveEdit(entry) {
+  const job = editing;
+  $('save').disabled = true; $('save').textContent = '送信中'; note('');
+  const r = await Core.call(link, 'entries.update', { entry, seen: job.seen });
+  $('save').disabled = false;
+  if (editing !== job) { render(); return; }
+  if (r.ok) {
+    if (r.data.summary) summary = r.data.summary;
+    endEdit();
+    return openHistory(r.data.entry.date.slice(0, 7), '直した: ' + label(r.data.entry));
+  }
+  render();
+  if (r.error.code === 'CONFLICT') {
+    job.seen = r.error.entry; paintTape();
+    note('ほかで変わっていた。上が今の内容');
+  } else note(problemText(r.error, '入力は残っている'));
+}
+
+function problemText(error, more) {
+  return error.code === 'NETWORK' ? `つながらない。${more}` : error.code === 'UNAUTHORIZED' ? 'このリンクは使えない' : error.message || 'うまくいかなかった';
+}
+
+// ---- テンプレート ----
+let templates = [];
+try { templates = JSON.parse(localStorage.getItem('templates')) || []; } catch (e) { /* 壊れていたら取り直す */ }
+
+function setTemplates(list) {
+  templates = list || [];
+  try { localStorage.setItem('templates', JSON.stringify(templates)); } catch (e) { /* 次に開いたとき取り直す */ }
+  $('chips').replaceChildren(...templates.map(t => {
+    const b = document.createElement('button');
+    b.textContent = t.label; b.onclick = () => useTemplate(t);
+    return b;
+  }));
+  render();
+}
+
+function useTemplate(t) {
+  Object.assign(form, { category: t.category, for: t.for, payer: t.payer, item: t.item, settle: 'あとで精算' });
+  if (t.amount) form.amount = String(t.amount);
+  note(''); render();
+}
+
 // ---- 送信 ----
-let recent = [], sending = false, again = false, timer = 0, wait = 0, summary = null, lastCode = '';
+let lastId = '', sending = false, again = false, timer = 0, wait = 0, summary = null, lastCode = '', twins = [];
 
 async function send() {
   if (sending) { again = true; return; }
@@ -108,97 +176,81 @@ async function send() {
 }
 
 function onSend(ev) {
-  const r = recent.find(x => x.entry.id === ev.item.entry.id);
+  const e = ev.item.entry;
   if (ev.type === 'saved') {
     lastCode = '';
-    if (r) r.state = 'saved';
-    if (ev.data.summary) { summary = ev.data.summary; }
-    if (!recent[0] || recent[0].entry.id === ev.item.entry.id) tape(ev.item.entry, '保存済', 'done');
+    if (ev.data.summary) summary = ev.data.summary;
+    const twin = ev.data.similar && ev.data.similar.length;
+    if (twin) twins.push({ entry: ev.data.entry, similar: ev.data.similar });
+    if (!lastId || lastId === e.id) tape(e, '保存済', 'done');
   } else if (ev.type === 'failed') {
     lastCode = ev.code;
-    if (r) r.state = ev.item.state;
-    tape(ev.item.entry, ev.code === 'INVALID' ? '要修正' : '未送信', 'fail');
+    tape(e, ev.code === 'INVALID' ? '要修正' : '未送信', 'fail');
   }
   renderSum(); renderPanel();
 }
 
 const label = e => `${shortDate(e.date)} ${e.item || e.category} ${yen(e.amount)}円`;
 
+let onTape = null;
 function tape(entry, mark, kind, feed) {
-  $('tapeText').textContent = label(entry);
-  $('stamp').hidden = false; $('stamp').textContent = mark; $('stamp').className = kind;
-  if (feed) { const t = $('tapeMain'); t.classList.remove('feed'); void t.offsetWidth; t.classList.add('feed'); }
+  onTape = { entry, mark, kind }; paintTape(feed);
+}
+
+function paintTape(feed) {
+  const t = editing ? { entry: editing.seen, mark: '直す前', kind: 'wait' } : onTape;
+  $('stamp').hidden = !t;
+  if (t) { $('tapeText').textContent = label(t.entry); $('stamp').textContent = t.mark; $('stamp').className = t.kind; }
+  else $('tapeText').textContent = who ? `${who}の家計簿${env === 'test' ? '（テスト）' : ''}` : '金額を入れて、ジャンルを選んで、保存';
+  if (feed) { const m = $('tapeMain'); m.classList.remove('feed'); void m.offsetWidth; m.classList.add('feed'); }
+  renderSum();
 }
 
 function renderSum() {
   const left = outbox.all().length;
   const el = $('tapeSum');
-  el.classList.toggle('warn', left > 0 && !sending);
-  if (left && !sending) {
+  el.classList.toggle('warn', !editing && ((left > 0 && !sending) || twins.length > 0));
+  $('tapeGo').textContent = editing ? 'やめる' : '履歴 ›';
+  if (editing) el.textContent = '下で直して「直す」を押す\nやめるときは、この紙を押す';
+  else if (left && !sending) {
     el.textContent = lastCode === 'UNAUTHORIZED'
       ? `未送信 ${left}件。入力は残っている\nこのリンクは使えない。開き直してつなぎ直す`
       : `未送信 ${left}件。入力は残っている\n` + (outbox.all().some(o => o.state !== 'rejected') ? 'ここを押して再送する' : 'ここを押して直す');
-  } else if (summary) {
+  } else if (twins.length) el.textContent = '同じ日・金額・ジャンルの記録がほかにもある\nここを押して確かめる';
+  else if (summary) {
     const s = summary.settlement;
     el.textContent = `今日 ${yen(summary.today.total)}円　今月 ${yen(summary.month.total)}円\n` +
       (s.amount ? `未精算 ${yen(s.amount)}円（${s.from}→${s.to}）` : '未精算なし');
   } else el.textContent = sending ? '送信している' : '';
 }
 
-const STATE = { waiting: '未送信', rejected: '要修正', saved: '保存済' };
-function renderPanel() {
-  const out = outbox.all();
-  const ids = new Set(out.map(o => o.entry.id));
-  const rows = out.slice().reverse().concat(recent.filter(r => !ids.has(r.entry.id)));
-  $('list').replaceChildren(...(rows.length ? rows.map(o => {
-    const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
-    a.textContent = label(o.entry) + (o.message && o.state !== 'saved' ? ` — ${o.message}` : '');
-    b.textContent = STATE[o.state]; b.className = o.state === 'saved' ? 'done' : 'fail';
-    li.append(a, b);
-    if (o.state === 'rejected') {
-      const fix = document.createElement('button');
-      fix.className = 'plain'; fix.textContent = '入力に戻して直す';
-      fix.onclick = () => edit(o);
-      li.append(fix);
-    }
-    return li;
-  }) : [Object.assign(document.createElement('li'), { textContent: 'まだ記録がない。金額を入れて保存すると、ここに並ぶ。' })]));
-  $('resend').hidden = !out.some(o => o.state !== 'rejected');
-  $('resend').disabled = sending;
-  $('resend').textContent = sending ? '送信している' : 'まとめて再送する';
-  const info = [['使う人', who || '確認中'], ['鍵', linkFrom], ['開き方', standalone ? 'ホーム画面のアイコン' : 'ブラウザ'], ['版', VERSION + (env === 'test' ? '（テスト）' : '')]];
-  $('about').replaceChildren(...info.flatMap(([k, v]) => [
-    Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v })]));
-}
-
-/** サーバーが内容を受け付けなかった記録だけ、入力に戻す。保存されていないのでIDはそのまま使う。 */
+/** サーバーが内容を受け付けなかった記録を、入力に戻す。保存されていないのでIDはそのまま使う。 */
 function edit(o) {
-  const e = o.entry;
-  form = { amount: String(e.amount), dayMode: 'custom', date: e.date, payer: e.payer, for: e.for, category: e.category, settle: e.settle || 'あとで精算', item: e.item };
-  editId = e.id;
-  recent = recent.filter(r => r.entry.id !== e.id);
-  $('panel').close(); render(); note('直して保存する');
+  form = { ...amountForm(o.entry), dayMode: 'custom' };
+  editId = o.entry.id;
+  show('entry'); render(); paintTape(); note('直して保存する');
 }
 
 // ---- 起動 ----
 let who = '', env = '';
 
 async function start() {
-  show('entry'); render();
-  $('tapeText').textContent = '金額を入れて、ジャンルを選んで、保存';
-  renderSum(); renderPanel();
+  show('entry'); setTemplates(templates); paintTape();
   send();
   const r = await Core.call(link, 'summary', {});
   if (r.ok) {
     who = r.data.user; env = r.data.env;
     if (!summary) summary = r.data.summary;
-    if (!recent.length && !outbox.all().length) $('tapeText').textContent = `${who}の家計簿${env === 'test' ? '（テスト）' : ''}`;
+    setTemplates(r.data.templates);
   } else if (r.error.code === 'UNAUTHORIZED') {
-    lastCode = 'UNAUTHORIZED';
-    $('connectWhy').textContent = 'この鍵は使えなくなっている。新しい専用リンクを受け取って貼り付ける。未送信の記録は消えていない。';
-    show('connect');
-  } else who = 'つながらないため未確認';
-  renderSum(); renderPanel();
+    lastCode = 'UNAUTHORIZED'; keyDead();
+  } else who = '';
+  paintTape(); renderPanel();
+}
+
+function keyDead() {
+  $('connectWhy').textContent = 'この鍵は使えなくなっている。新しい専用リンクを受け取って貼り付ける。未送信の記録は消えていない。';
+  show('connect');
 }
 
 document.querySelector('.pad').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) press(b.dataset.k); });
@@ -209,14 +261,17 @@ document.querySelectorAll('[data-field]').forEach(g => g.addEventListener('click
 document.querySelectorAll('[data-day]').forEach(b => b.addEventListener('click', () => { form.item = $('item').value; form.dayMode = b.dataset.day; render(); }));
 $('date').addEventListener('change', e => { if (e.target.value) { form.item = $('item').value; form.dayMode = 'custom'; form.date = e.target.value; render(); } });
 $('save').addEventListener('click', save);
+$('item').addEventListener('input', () => { form.item = $('item').value; });
 $('item').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); });
 document.addEventListener('keydown', e => {
-  if ($('entry').hidden || $('panel').open || e.target.tagName === 'INPUT') return;
+  if ($('entry').hidden || e.target.tagName === 'INPUT') return;
   if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del');
 });
-$('tape').addEventListener('click', () => { renderPanel(); $('panel').showModal(); });
-$('closePanel').addEventListener('click', () => $('panel').close());
-$('resend').addEventListener('click', () => { wait = 0; send(); renderPanel(); });
+$('tape').addEventListener('click', () => {
+  if (!editing) return openHistory(twins.length ? twins[0].entry.date.slice(0, 7) : Core.day().slice(0, 7));
+  if ($('save').disabled) return;
+  const month = editing.month; endEdit(); openHistory(month);
+});
 $('copyLink').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(location.href); $('guideNote').textContent = 'コピーした。ホーム画面の「家計簿」に戻って貼り付ける。'; }
   catch (e) { $('guideNote').textContent = 'コピーできない。アドレス欄を長押ししてコピーする。'; }
@@ -228,16 +283,13 @@ $('linkSave').addEventListener('click', () => {
   $('linkInput').value = ''; $('connectNote').textContent = ''; lastCode = '';
   adopt(p, '貼り付けた'); start();
 });
-addEventListener('online', () => { if (link && !$('entry').hidden) { wait = 0; send(); } });
+const inApp = () => link && !($('entry').hidden && $('history').hidden);
+addEventListener('online', () => { if (inApp()) { wait = 0; send(); } });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !link || $('entry').hidden) return;
+  if (document.visibilityState !== 'visible' || !inApp()) return;
   render(); // 日をまたいだら「今日」を更新する
   if (outbox.all().length) { wait = 0; send(); }
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); // 使えなくても入力はできる
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-loadLink();
-if (!link) show('connect');
-else if (!standalone && Core.parseLink(location.hash)) show('guide');
-else start();
