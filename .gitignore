@@ -1,0 +1,5 @@
+*.local.*
+link*.html
+*.xlsx
+*.csv
+*.env

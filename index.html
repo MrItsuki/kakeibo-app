@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="家計簿">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#dfe6ee">
+<meta name="format-detection" content="telephone=no">
+<title>家計簿</title>
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 専用リンクをブラウザで開いたとき -->
+<main id="guide" class="sheet" hidden>
+  <h1>ホーム画面に追加する</h1>
+  <ol>
+    <li>Safariの共有ボタン（四角から上向きの矢印）を押す</li>
+    <li>「ホーム画面に追加」を選び、「追加」を押す</li>
+    <li>ホーム画面にできた「家計簿」のアイコンから開く</li>
+  </ol>
+  <p>アイコンから開いて「リンクを貼り付ける」画面が出たときだけ、ここに戻って下のボタンでコピーする。</p>
+  <button id="copyLink" class="plain">専用リンクをコピー</button>
+  <button id="stayHere" class="link">追加せず、このまま使う</button>
+  <p id="guideNote" role="status"></p>
+</main>
+
+<!-- 鍵がないとき -->
+<main id="connect" class="sheet" hidden>
+  <h1>専用リンクを貼り付ける</h1>
+  <p id="connectWhy">この端末にはまだ鍵がない。受け取った専用リンクをコピーして、下の欄に貼り付ける。</p>
+  <label for="linkInput">専用リンク</label>
+  <input id="linkInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button id="linkSave" class="plain">つなぐ</button>
+  <p id="connectNote" role="alert"></p>
+</main>
+
+<!-- 入力 -->
+<main id="entry" hidden>
+  <button id="tape" aria-haspopup="dialog">
+    <span id="tapeMain"><span id="tapeText"></span><span id="stamp" hidden></span></span>
+    <span id="tapeSum"></span>
+  </button>
+
+  <div class="row when">
+    <div class="seg" role="group" aria-label="日付">
+      <button data-day="today" aria-pressed="true">今日</button>
+      <button data-day="yesterday" aria-pressed="false">昨日</button>
+      <label class="pick"><span id="dateText">ほかの日</span><input id="date" type="date" aria-label="日付を選ぶ"></label>
+    </div>
+    <div class="seg" role="group" aria-label="支払った人" data-field="payer">
+      <button data-v="いつき">いつき</button><button data-v="みずき">みずき</button>
+    </div>
+  </div>
+
+  <output id="lcd" aria-live="off"><span id="lcdNote"></span><span id="amount">0</span><span class="yen">円</span></output>
+
+  <div class="cats" role="group" aria-label="ジャンル" data-field="category">
+    <button data-v="食費">食費</button><button data-v="日用品">日用品</button><button data-v="交通費">交通費</button>
+    <button data-v="外食・デート">外食・デート</button><button data-v="趣味">趣味</button><button data-v="その他">その他</button>
+  </div>
+
+  <div class="row">
+    <span class="lab" id="forLab">負担</span>
+    <div class="seg" role="group" aria-labelledby="forLab" data-field="for">
+      <button data-v="二人共通">二人</button><button data-v="いつき">いつき</button><button data-v="みずき">みずき</button>
+    </div>
+  </div>
+  <div class="row">
+    <span class="lab" id="setLab">精算</span>
+    <div class="seg" id="settleSeg" role="group" aria-labelledby="setLab" data-field="settle">
+      <button data-v="あとで精算">あとで</button><button data-v="その場で精算済み">その場で済み</button>
+    </div>
+    <span id="noSettle" hidden>自分の分なので精算なし</span>
+  </div>
+  <div class="row">
+    <label class="lab" for="item">品名</label>
+    <input id="item" maxlength="100" placeholder="なくてもよい" autocomplete="off" enterkeyhint="done">
+  </div>
+
+  <div class="pad">
+    <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button data-k="del" class="soft" aria-label="1文字消す">消す</button>
+    <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button id="save">保存</button>
+    <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+    <button data-k="0" class="wide">0</button><button data-k="00">00</button>
+  </div>
+</main>
+
+<dialog id="panel" aria-labelledby="panelTitle">
+  <h2 id="panelTitle">この端末の記録</h2>
+  <ul id="list"></ul>
+  <button id="resend" class="plain" hidden>まとめて再送する</button>
+  <dl id="about"></dl>
+  <button id="closePanel" class="plain">閉じる</button>
+</dialog>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
