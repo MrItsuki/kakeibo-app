@@ -164,13 +164,13 @@ async function change(action, data, done) {
 
 function remove(e) {
   return change('entries.delete', { id: e.id, seen: e }, d => {
-    openId = ''; twins = twins.filter(t => t.entry.id !== e.id && !t.similar.some(s => s.id === e.id));
+    openId = ''; retape(d.entry, '消した'); twins = twins.filter(t => t.entry.id !== e.id && !t.similar.some(s => s.id === e.id));
     notice('消した: ' + label(d.entry), '元に戻す', () => restore(d.entry));
   });
 }
 
 function restore(e) {
-  return change('entries.restore', { id: e.id }, d => { openId = ''; notice('元に戻した: ' + label(d.entry)); });
+  return change('entries.restore', { id: e.id }, d => { openId = ''; retape(d.entry, '保存済'); notice('元に戻した: ' + label(d.entry)); });
 }
 
 /** 日付は今日にして、入力画面に写す。保存するまで記録は増えない。 */

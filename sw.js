@@ -1,7 +1,7 @@
 'use strict';
 // 画面のファイルだけを端末に置き、圏外でも開けるようにする。家計データと鍵は扱わない。
 // 画面を直したら VERSION を変える。
-const VERSION = 't3-1';
+const VERSION = 't3-2';
 const FILES = ['./', 'index.html', 'style.css', 'core.js', 'app.js', 'history.js', 'icon-180.png'];
 
 self.addEventListener('install', e => e.waitUntil(

@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 't3-1';
+const VERSION = 't3-2';
 const $ = id => document.getElementById(id);
 const yen = n => Number(n).toLocaleString('ja-JP');
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -122,7 +122,7 @@ async function saveEdit(entry) {
   if (editing !== job) { render(); return; }
   if (r.ok) {
     if (r.data.summary) summary = r.data.summary;
-    endEdit();
+    retape(r.data.entry, '直した'); endEdit();
     return openHistory(r.data.entry.date.slice(0, 7), '直した: ' + label(r.data.entry));
   }
   render();
@@ -195,6 +195,11 @@ const label = e => `${shortDate(e.date)} ${e.item || e.category} ${yen(e.amount)
 let onTape = null;
 function tape(entry, mark, kind, feed) {
   onTape = { entry, mark, kind }; paintTape(feed);
+}
+
+/** 紙に出ている記録を直したり消したりしたら、紙の表示も合わせる。 */
+function retape(entry, mark) {
+  if (onTape && onTape.entry.id === entry.id) onTape = { entry, mark, kind: mark === '消した' ? 'wait' : 'done' };
 }
 
 function paintTape(feed) {
