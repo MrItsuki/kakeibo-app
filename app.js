@@ -1,8 +1,9 @@
 'use strict';
-const VERSION = 't2-2';
+const VERSION = 't2-3';
 const $ = id => document.getElementById(id);
 const yen = n => Number(n).toLocaleString('ja-JP');
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+document.documentElement.classList.toggle('app', standalone); // iOSではCSSのdisplay-modeだけに頼らない
 const outbox = new Core.Outbox(localStorage);
 
 // ---- 鍵 ----

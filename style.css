@@ -18,12 +18,12 @@ button { touch-action: manipulation; cursor: pointer; user-select: none; -webkit
 
 #entry {
   display: flex; flex-direction: column; gap: var(--gap); max-width: 440px; min-height: 100dvh; margin: 0 auto;
-  padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  padding: calc(env(safe-area-inset-top) + var(--clear)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
 }
 
 /* レシート: 保存すると紙が1行送られ、はんこが「受付」から「保存済」に変わる */
 #tape {
-  border: 0; text-align: left; background: var(--paper); padding: calc(10px + var(--clear)) 14px 16px; margin: 0 6px; min-height: 66px; overflow: hidden;
+  border: 0; text-align: left; background: var(--paper); padding: 10px 14px 16px; margin: 0 6px; min-height: 66px; overflow: hidden;
   --z: 8px; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--z) 100%;
   mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--z) 100%;
 }
@@ -74,12 +74,12 @@ button { touch-action: manipulation; cursor: pointer; user-select: none; -webkit
 .pad .wide { grid-column: span 2; }
 #save { grid-column: 4; grid-row: 2 / span 3; background: var(--save); color: #fff; font-size: 21px; box-shadow: inset 0 -4px 0 var(--save-edge); }
 
-/* ホーム画面から開くと、iOSが時計のすぐ下をぼかす。紙の文字をその範囲より下に置く */
-@media (display-mode: standalone) { :root { --clear: 28px; } }
+/* ホーム画面から開くと、iOSが時計の下を約34pxぼかす。画面全体をその範囲より下に置く。app は app.js が付ける */
+.app { --clear: 36px; }
 
 @media (max-height: 700px) {
   :root { --h: 38px; --gap: 6px; }
-  #tape { min-height: 58px; padding: calc(4px + var(--clear)) 14px 11px; }
+  #tape { min-height: 58px; padding: 4px 14px 11px; }
   #tapeMain { min-height: 22px; }
   #amount { font-size: 38px; line-height: 44px; }
   .pad { grid-auto-rows: minmax(40px, 1fr); }
