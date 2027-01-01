@@ -59,6 +59,8 @@ const Motion = (() => {
       el.style.overflow = 'hidden';
       return run(el, [{ height, opacity: 1 }, { height: '0px', opacity: 0, transform: 'translateX(-40px)' }], 260, 'ease-in', { fill: 'forwards' });
     },
+    /** 棒が左から伸びる */
+    grow: el => run(el, [{ transform: 'scaleX(0)' }, { transform: 'none' }], 520),
     /** from の文字を to まで飛ばす */
     fly(from, to) {
       if (calm.matches) return;

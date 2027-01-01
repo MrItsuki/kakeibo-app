@@ -1,6 +1,6 @@
 'use strict';
-/** 履歴・テンプレート・この端末。入力画面のレシートを押すと開く。 */
-let month = '', monthData = null, found = null, openId = '', showGone = false, listError = '', ticket = 0, busy = false, loading = false, workId = '', flashId = '', flashAt = 0, slide = null, freshTpl = '';
+/** 履歴・設定と、画面の切り替え。入力画面のレシートを押すと開く。 */
+let month = '', monthData = null, found = null, openId = '', showGone = false, listError = '', ticket = 0, busy = false, loading = false, workId = '', flashId = '', flashAt = 0, slide = null, freshTpl = '', tabNow = 'list';
 
 function h(tag, props, ...kids) {
   const el = Object.assign(document.createElement(tag), props);
@@ -22,12 +22,14 @@ function openHistory(m, message) {
 }
 
 function tab(name) {
-  const names = ['list', 'tpl', 'device'], view = n => document.querySelector(`[data-view=${n}]`), from = names.findIndex(n => !view(n).hidden);
+  const names = ['list', 'settle', 'budget', 'setting'], view = n => document.querySelector(`[data-view=${n}]`), from = names.findIndex(n => !view(n).hidden);
   document.querySelectorAll('#tabs button').forEach(b => mark(b, b.dataset.tab === name));
   names.forEach(n => { view(n).hidden = n !== name; });
+  $('monthBar').hidden = name !== 'list' && name !== 'budget';
+  tabNow = name; growBars = name === 'budget';
   const to = names.indexOf(name);
   if (from >= 0 && from !== to) Motion.enter(view(name), to > from ? 40 : -40, 0);
-  renderPanel();
+  if (name === 'settle') loadMoney(); else renderPanel();
 }
 
 function notice(text, action, run) {
@@ -48,7 +50,7 @@ async function loadMonth(m) {
   if (r.ok) monthData = r.data;
   else if (r.error.code === 'UNAUTHORIZED') return keyDead();
   else listError = problemText(r.error, '');
-  renderPanel();
+  if (tabNow === 'list' || tabNow === 'budget') renderPanel(); // ほかの画面の動きを途中で切らない
 }
 
 async function search() {
@@ -80,7 +82,7 @@ function applyLocal(e, gone) {
 }
 
 /** 送信中・読み込み中は、上の線を流す。 */
-const working = () => $('work').classList.toggle('on', busy || loading);
+const working = () => $('work').classList.toggle('on', busy || loading || moneyLoading);
 
 const reload = () => found ? search() : loadMonth(month);
 
@@ -88,19 +90,26 @@ const reload = () => found ? search() : loadMonth(month);
 function renderPanel() {
   if ($('history').hidden) return;
   working();
-  if (!document.querySelector('[data-view=list]').hidden) renderList();
-  if (!document.querySelector('[data-view=tpl]').hidden) renderTemplates();
-  if (!document.querySelector('[data-view=device]').hidden) {
+  renderMonth();
+  if (tabNow === 'list') renderList();
+  if (tabNow === 'settle') renderSettle();
+  if (tabNow === 'budget') renderBudget();
+  if (tabNow === 'setting') {
+    renderTemplates();
     const info = [['使う人', who || 'つながると表示する'], ['鍵', linkFrom], ['開き方', standalone ? 'ホーム画面のアイコン' : 'ブラウザ'], ['動き', Motion.isCalm() ? '控えめ（端末の「視差効果を減らす」がオン）' : 'あり'], ['版', VERSION + (env === 'test' ? '（テスト）' : '')]];
     $('about').replaceChildren(...info.flatMap(([k, v]) => [h('dt', { textContent: k }), h('dd', { textContent: v })]));
   }
 }
 
+function renderMonth() {
+  const hit = tabNow === 'list' && found, data = hit || monthData;
+  $('monthText').textContent = hit ? `「${found.text}」` : `${Number(month.slice(0, 4))}年${Number(month.slice(5, 7))}月`;
+  $('monthSum').textContent = data && !data.loading ? `${data.count}件　${yen(data.total)}円` : listError ? '' : '読み込んでいる';
+  $('prevMonth').disabled = $('nextMonth').disabled = !!hit || (tabNow === 'budget' && budgetEdit);
+}
+
 function renderList() {
   const data = found || monthData;
-  $('monthText').textContent = found ? `「${found.text}」` : `${Number(month.slice(0, 4))}年${Number(month.slice(5, 7))}月`;
-  $('monthSum').textContent = data && !data.loading ? `${data.count}件　${yen(data.total)}円` : listError ? '' : '読み込んでいる';
-  $('prevMonth').disabled = $('nextMonth').disabled = !!found;
   const top = $('rows').scrollTop, out = [];
   out.push(...unsentBlock(), ...twinBlock());
   if (listError) out.push(h('p', { className: 'msg warn', textContent: listError }), h('button', { className: 'plain', textContent: 'もう一度読み込む', onclick: reload }));
@@ -134,9 +143,10 @@ function renderList() {
   }
 }
 
-function line(e, onclick) {
+/** dated は、日付の見出しがない一覧（精算の対象）で使う。 */
+function line(e, onclick, dated) {
   const state = e.settlementId ? '精算済み' : e.settle === 'その場で精算済み' ? 'その場で済み' : e.settle === 'あとで精算' ? 'あとで精算' : '';
-  const small = [e.item ? e.category : '', `${e.payer}が払った`, `負担 ${who2(e.for)}`, state].filter(Boolean).join('・');
+  const small = [dated ? shortDate(e.date) : '', e.item ? e.category : '', `${e.payer}が払った`, `負担 ${who2(e.for)}`, dated ? '' : state].filter(Boolean).join('・');
   return h(onclick ? 'button' : 'div', { className: 'line', onclick: onclick || null },
     h('span', {}, h('b', { textContent: e.item || e.category }), h('small', { textContent: small })),
     h('span', { className: 'num', textContent: yen(e.amount) + '円' }));
@@ -155,7 +165,7 @@ function record(e, gone) {
   const b = (text, run, cls) => h('button', { textContent: text, className: cls || '', disabled: busy, onclick: run });
   const again = b('同じ内容で入れる', () => copy(e)), asTpl = b('テンプレートにする', () => askTemplate(e));
   box.append(h('div', { className: 'acts' }, ...(gone ? [b('元に戻す', () => restore(e), 'main')]
-    : e.settlementId ? [h('p', { textContent: '精算済みなので、直すことも消すこともできない。' }), again, asTpl]
+    : e.settlementId ? [h('p', { textContent: '精算済み。直すときは、先に「精算」でその精算を取り消す。' }), again, asTpl]
     : [b('直す', () => startEdit(e, month), 'main'), b('消す', () => remove(e), 'danger'), again, asTpl])));
   return box;
 }
@@ -191,7 +201,7 @@ async function change(action, data, done) {
   const r = await Core.call(link, action, data);
   busy = false;
   if (r.ok) {
-    if (r.data.summary) summary = r.data.summary;
+    setSummary(r.data.summary);
     if (workId) await Promise.all([...document.querySelectorAll('.going')].map(Motion.fold));
     workId = '';
     applyLocal(r.data.entry, action === 'entries.delete');

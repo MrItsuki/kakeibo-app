@@ -46,8 +46,8 @@
 <!-- 入力 -->
 <main id="entry" hidden>
   <button id="tape">
-    <span id="tapeMain"><span id="tapeText"></span><span id="stamp" hidden></span></span>
-    <span id="tapeFoot"><span id="tapeSum"></span><span id="tapeGo">履歴 ›</span></span>
+    <span id="tapeMain"><span id="tapeText"></span><span id="stamp" class="stamp" hidden></span></span>
+    <span id="tapeFoot"><span id="tapeSum"></span><span id="tapeGo">履歴・精算 ›</span></span>
   </button>
 
   <div class="row when">
@@ -96,29 +96,36 @@
   </div>
 </main>
 
-<!-- 履歴・テンプレート・この端末 -->
+<!-- 履歴・精算・予算・設定 -->
 <main id="history" hidden>
   <div class="bar">
     <button id="back" class="key">入力へ</button>
     <div class="seg" role="group" aria-label="表示" id="tabs">
-      <button data-tab="list">履歴</button><button data-tab="tpl">テンプレート</button><button data-tab="device">この端末</button>
+      <button data-tab="list">履歴</button><button data-tab="settle">精算</button><button data-tab="budget">予算</button><button data-tab="setting">設定</button>
     </div>
   </div>
   <div id="notice" role="status" hidden><span id="noticeText"></span><button id="noticeDo" class="key" hidden></button></div>
 
   <div id="work" aria-hidden="true"></div>
 
+  <div class="bar month" id="monthBar">
+    <button id="prevMonth" class="key" aria-label="前の月">‹</button>
+    <div id="monthHead"><strong id="monthText"></strong><span id="monthSum"></span></div>
+    <button id="nextMonth" class="key" aria-label="次の月">›</button>
+  </div>
   <section data-view="list">
-    <div class="bar month">
-      <button id="prevMonth" class="key" aria-label="前の月">‹</button>
-      <div id="monthHead"><strong id="monthText"></strong><span id="monthSum"></span></div>
-      <button id="nextMonth" class="key" aria-label="次の月">›</button>
-    </div>
     <input id="search" type="search" enterkeyhint="search" maxlength="50" autocomplete="off" placeholder="全期間から探す（品名・ジャンル・金額）" aria-label="全期間から探す">
     <div id="rows" class="scroll"></div>
   </section>
-  <section data-view="tpl"><div id="tplRows" class="scroll"></div></section>
-  <section data-view="device"><dl id="about"></dl></section>
+  <section data-view="settle"><div id="settleRows" class="scroll"></div></section>
+  <section data-view="budget">
+    <div class="seg one" id="personSeg" role="group" aria-label="だれの予算"><button data-v="いつき">いつき</button><button data-v="みずき">みずき</button></div>
+    <div id="budgetRows" class="scroll"></div>
+  </section>
+  <section data-view="setting"><div class="scroll">
+    <h2>テンプレート</h2><div id="tplRows"></div>
+    <h2>この端末</h2><dl id="about"></dl>
+  </div></section>
 </main>
 
 <dialog id="tplDialog" aria-labelledby="tplTitle">
@@ -132,9 +139,18 @@
   <button id="tplCancel" class="link">やめる</button>
 </dialog>
 
+<dialog id="askDialog" aria-labelledby="askTitle">
+  <h2 id="askTitle"></h2>
+  <p id="askText"></p>
+  <p id="askNote" role="alert"></p>
+  <button id="askDo" class="plain"></button>
+  <button id="askNo" class="link">やめる</button>
+</dialog>
+
 <script src="core.js"></script>
 <script src="motion.js"></script>
 <script src="app.js"></script>
+<script src="money.js"></script>
 <script src="history.js"></script>
 </body>
 </html>
