@@ -1,6 +1,6 @@
 'use strict';
 /** 履歴・テンプレート・この端末。入力画面のレシートを押すと開く。 */
-let month = '', monthData = null, found = null, openId = '', showGone = false, listError = '', ticket = 0, busy = false;
+let month = '', monthData = null, found = null, openId = '', showGone = false, listError = '', ticket = 0, busy = false, loading = false, workId = '', flashId = '', flashAt = 0, slide = null, freshTpl = '';
 
 function h(tag, props, ...kids) {
   const el = Object.assign(document.createElement(tag), props);
@@ -22,12 +22,16 @@ function openHistory(m, message) {
 }
 
 function tab(name) {
-  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === name)));
-  document.querySelectorAll('[data-view]').forEach(v => { v.hidden = v.dataset.view !== name; });
+  const names = ['list', 'tpl', 'device'], view = n => document.querySelector(`[data-view=${n}]`), from = names.findIndex(n => !view(n).hidden);
+  document.querySelectorAll('#tabs button').forEach(b => mark(b, b.dataset.tab === name));
+  names.forEach(n => { view(n).hidden = n !== name; });
+  const to = names.indexOf(name);
+  if (from >= 0 && from !== to) Motion.enter(view(name), to > from ? 40 : -40, 0);
   renderPanel();
 }
 
 function notice(text, action, run) {
+  if (text && (text !== $('noticeText').textContent || $('notice').hidden)) Motion.drop($('notice'));
   $('notice').hidden = !text; $('noticeText').textContent = text;
   $('noticeDo').hidden = !action; $('noticeDo').textContent = action || ''; $('noticeDo').onclick = run || null;
 }
@@ -35,9 +39,12 @@ function notice(text, action, run) {
 async function loadMonth(m) {
   const mine = ++ticket;
   if (m !== month) { monthData = null; showGone = false; }
-  month = m; listError = ''; renderPanel();
+  month = m; listError = ''; loading = true; renderPanel();
   const r = await Core.call(link, 'entries.list', { month: m });
   if (mine !== ticket) return; // 読み込み中に別の月へ移った
+  loading = false; working();
+  // 見えている内容と同じなら描き直さない。動きの途中で一覧が作り直されるのを防ぐ
+  if (r.ok && !slide && JSON.stringify(r.data) === JSON.stringify(monthData)) return;
   if (r.ok) monthData = r.data;
   else if (r.error.code === 'UNAUTHORIZED') return keyDead();
   else listError = problemText(r.error, '');
@@ -49,23 +56,42 @@ async function search() {
   openId = '';
   if (!text) { found = null; return loadMonth(month); }
   const mine = ++ticket;
-  found = { text, loading: true }; listError = ''; renderPanel();
+  found = { text, loading: true }; listError = ''; loading = true; renderPanel();
   const r = await Core.call(link, 'entries.search', { text });
   if (mine !== ticket) return;
+  loading = false; slide = [0, 30];
   found = { text, ...(r.ok ? r.data : { count: 0, total: 0, entries: [] }) };
   if (!r.ok) listError = problemText(r.error, '');
   renderPanel();
 }
+
+/** 返事で分かった1件の変化を、読み直しを待たずに一覧へ反映する。 */
+function applyLocal(e, gone) {
+  [monthData, found].filter(d => d && d.entries).forEach(d => {
+    const old = d.entries.find(x => x.id === e.id);
+    if (old) { d.count--; d.total -= old.amount; }
+    d.entries = d.entries.filter(x => x.id !== e.id);
+    if (d.deleted) d.deleted = d.deleted.filter(x => x.id !== e.id);
+    if (d === monthData && e.date.slice(0, 7) !== d.month) return;
+    const order = (a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.row - a.row;
+    if (!gone) { d.entries = [...d.entries, e].sort(order); d.count++; d.total += e.amount; }
+    else if (d.deleted) d.deleted = [...d.deleted, e].sort(order);
+  });
+}
+
+/** 送信中・読み込み中は、上の線を流す。 */
+const working = () => $('work').classList.toggle('on', busy || loading);
 
 const reload = () => found ? search() : loadMonth(month);
 
 // ---- 表示 ----
 function renderPanel() {
   if ($('history').hidden) return;
+  working();
   if (!document.querySelector('[data-view=list]').hidden) renderList();
   if (!document.querySelector('[data-view=tpl]').hidden) renderTemplates();
   if (!document.querySelector('[data-view=device]').hidden) {
-    const info = [['使う人', who || 'つながると表示する'], ['鍵', linkFrom], ['開き方', standalone ? 'ホーム画面のアイコン' : 'ブラウザ'], ['版', VERSION + (env === 'test' ? '（テスト）' : '')]];
+    const info = [['使う人', who || 'つながると表示する'], ['鍵', linkFrom], ['開き方', standalone ? 'ホーム画面のアイコン' : 'ブラウザ'], ['動き', Motion.isCalm() ? '控えめ（端末の「視差効果を減らす」がオン）' : 'あり'], ['版', VERSION + (env === 'test' ? '（テスト）' : '')]];
     $('about').replaceChildren(...info.flatMap(([k, v]) => [h('dt', { textContent: k }), h('dd', { textContent: v })]));
   }
 }
@@ -99,6 +125,13 @@ function renderList() {
   }
   $('rows').replaceChildren(...out);
   $('rows').scrollTop = top;
+  if (slide && data && data.entries) { Motion.enter($('rows'), ...slide); slide = null; }
+  const hit = flashId && data && data.entries && document.querySelector(`[data-id="${CSS.escape(flashId)}"]`);
+  if (hit) {
+    if (!flashAt) { flashAt = Date.now(); hit.scrollIntoView({ block: 'center' }); }
+    Motion.glow(hit, Date.now() - flashAt);
+    if (Date.now() - flashAt >= 1500) flashId = '';
+  }
 }
 
 function line(e, onclick) {
@@ -111,9 +144,13 @@ function line(e, onclick) {
 
 function record(e, gone) {
   const open = openId === e.id;
-  const top = line(e, () => { openId = open ? '' : e.id; renderList(); });
+  const top = line(e, () => {
+    openId = open ? '' : e.id; renderList();
+    if (!open) Motion.enter(document.querySelector(`[data-id="${CSS.escape(e.id)}"] .acts`), 0, -14);
+  });
   top.setAttribute('aria-expanded', String(open));
-  const box = h('div', { className: 'rec' }, top);
+  const box = h('div', { className: workId === e.id ? 'rec going' : 'rec' }, top);
+  box.dataset.id = e.id;
   if (!open) return box;
   const b = (text, run, cls) => h('button', { textContent: text, className: cls || '', disabled: busy, onclick: run });
   const again = b('同じ内容で入れる', () => copy(e)), asTpl = b('テンプレートにする', () => askTemplate(e));
@@ -140,7 +177,7 @@ function twinBlock() {
   return twins.flatMap(t => [
     h('div', { className: 'day' }, h('span', {}, `${dayName(t.entry.date)} 同じ記録が${t.similar.length + 1}件あるかもしれない`)),
     h('div', { className: 'paper alert' },
-      h('div', { className: 'rec' }, line(t.entry), h('small', { textContent: '今入れた記録' })),
+      h('div', { className: workId === t.entry.id ? 'rec going' : 'rec' }, line(t.entry), h('small', { textContent: '今入れた記録' })),
       ...t.similar.map(s => h('div', { className: 'rec' }, line(s), h('small', { textContent: `前からある記録（${s.createdBy || 'シート'}が登録）` }))),
       h('div', { className: 'acts' },
         h('button', { className: 'danger', textContent: '今入れた方を消す', disabled: busy, onclick: () => remove(t.entry) }),
@@ -150,19 +187,27 @@ function twinBlock() {
 // ---- 消す・戻す・もう一度入れる ----
 async function change(action, data, done) {
   if (busy) return;
-  busy = true; notice('送信している'); renderPanel();
+  busy = true; notice(action === 'entries.delete' ? '消している' : '元に戻している'); renderPanel();
   const r = await Core.call(link, action, data);
   busy = false;
   if (r.ok) {
     if (r.data.summary) summary = r.data.summary;
-    done(r.data);
+    if (workId) await Promise.all([...document.querySelectorAll('.going')].map(Motion.fold));
+    workId = '';
+    applyLocal(r.data.entry, action === 'entries.delete');
+    done(r.data); renderPanel();
   } else if (r.error.code === 'UNAUTHORIZED') return keyDead();
-  else notice(r.error.code === 'CONFLICT' ? 'ほかで内容が変わっていた。今の内容を確かめて、もう一度押す' : problemText(r.error, '何も変わっていないか、読み込み直して確かめる'));
+  else {
+    workId = ''; renderPanel(); Motion.shake($('rows'));
+    notice(r.error.code === 'CONFLICT' ? 'ほかで内容が変わっていた。今の内容を確かめて、もう一度押す' : problemText(r.error, '何も変わっていないか、読み込み直して確かめる'));
+  }
   renderSum();
   await reload();
 }
 
 function remove(e) {
+  if (busy) return;
+  workId = e.id;
   return change('entries.delete', { id: e.id, seen: e }, d => {
     openId = ''; retape(d.entry, '消した'); twins = twins.filter(t => t.entry.id !== e.id && !t.similar.some(s => s.id === e.id));
     notice('消した: ' + label(d.entry), '元に戻す', () => restore(d.entry));
@@ -170,7 +215,7 @@ function remove(e) {
 }
 
 function restore(e) {
-  return change('entries.restore', { id: e.id }, d => { openId = ''; retape(d.entry, '保存済'); notice('元に戻した: ' + label(d.entry)); });
+  return change('entries.restore', { id: e.id }, d => { openId = ''; flashId = d.entry.id; flashAt = 0; retape(d.entry, '保存済'); notice('元に戻した: ' + label(d.entry)); });
 }
 
 /** 日付は今日にして、入力画面に写す。保存するまで記録は増えない。 */
@@ -192,11 +237,12 @@ function askTemplate(e) {
 
 async function saveTemplate() {
   const e = tplFrom, name = $('tplName').value.trim();
-  if (!name) { $('tplNote').textContent = '名前を入れる'; return; }
+  if (!name) { $('tplNote').textContent = '名前を入れる'; Motion.shake($('tplName')); return; }
   $('tplSave').disabled = true; $('tplNote').textContent = '';
   const r = await Core.call(link, 'templates.save', { id: tplId, label: name, item: e.item, category: e.category, for: e.for, payer: e.payer, amount: $('tplAmount').checked ? e.amount : null });
   $('tplSave').disabled = false;
-  if (!r.ok) { $('tplNote').textContent = problemText(r.error, 'もう一度押す'); return; }
+  if (!r.ok) { $('tplNote').textContent = problemText(r.error, 'もう一度押す'); Motion.shake($('tplDialog')); return; }
+  freshTpl = name;
   setTemplates(r.data.templates); $('tplDialog').close(); openId = '';
   notice(`「${name}」を入力画面に並べた`); renderPanel();
 }
@@ -217,10 +263,15 @@ async function removeTemplate(t) {
 }
 
 // ---- 操作 ----
-$('back').addEventListener('click', () => { show('entry'); render(); paintTape(); });
+$('back').addEventListener('click', () => {
+  show('entry'); render(); paintTape();
+  const chip = freshTpl && [...$('chips').children].find(b => b.textContent === freshTpl);
+  if (chip) { chip.scrollIntoView({ inline: 'center', block: 'nearest' }); Motion.wait(200).then(() => { Motion.pop(chip); Motion.glow(chip); }); }
+  freshTpl = '';
+});
 $('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { notice(''); tab(b.dataset.tab); } });
-$('prevMonth').addEventListener('click', () => { openId = ''; notice(''); loadMonth(moveMonth(month, -1)); });
-$('nextMonth').addEventListener('click', () => { openId = ''; notice(''); loadMonth(moveMonth(month, 1)); });
+$('prevMonth').addEventListener('click', () => { openId = ''; notice(''); slide = [-70, 0]; Motion.enter($('monthHead'), -40, 0); loadMonth(moveMonth(month, -1)); });
+$('nextMonth').addEventListener('click', () => { openId = ''; notice(''); slide = [70, 0]; Motion.enter($('monthHead'), 40, 0); loadMonth(moveMonth(month, 1)); });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.target.blur(); search(); } });
 $('search').addEventListener('input', e => { if (!e.target.value && found) search(); });
 $('tplSave').addEventListener('click', saveTemplate);

@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 't3-2';
+const VERSION = 't3-3';
 const $ = id => document.getElementById(id);
 const yen = n => Number(n).toLocaleString('ja-JP');
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -32,7 +32,15 @@ function loadLink() {
 }
 
 function show(id) {
-  ['guide', 'connect', 'entry', 'history'].forEach(x => { $(x).hidden = x !== id; });
+  const all = ['guide', 'connect', 'entry', 'history'], from = all.find(x => !$(x).hidden);
+  all.forEach(x => { $(x).hidden = x !== id; });
+  if (from && from !== id) Motion.enter($(id), 0, id === 'history' ? 70 : -40);
+}
+
+/** 選択中の印を付ける。新しく選ばれたものだけ弾ませる。 */
+function mark(b, on) {
+  if (on && b.getAttribute('aria-pressed') === 'false') Motion.pop(b);
+  b.setAttribute('aria-pressed', String(on));
 }
 
 // ---- 入力 ----
@@ -45,11 +53,12 @@ const formDate = () => form.dayMode === 'today' ? Core.day() : form.dayMode === 
 const shortDate = d => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
 
 function render() {
-  $('amount').textContent = form.amount ? yen(form.amount) : '0';
+  const text = form.amount ? yen(form.amount) : '0';
+  if ($('amount').textContent !== text) { $('amount').textContent = text; if (form.amount) Motion.bump($('amount')); }
   $('lcd').classList.toggle('empty', !form.amount);
   document.querySelectorAll('[data-field]').forEach(g => g.querySelectorAll('button').forEach(b =>
-    b.setAttribute('aria-pressed', String(form[g.dataset.field] === b.dataset.v))));
-  document.querySelectorAll('[data-day]').forEach(b => b.setAttribute('aria-pressed', String(form.dayMode === b.dataset.day)));
+    mark(b, form[g.dataset.field] === b.dataset.v)));
+  document.querySelectorAll('[data-day]').forEach(b => mark(b, form.dayMode === b.dataset.day));
   $('dateText').textContent = form.dayMode === 'custom' ? shortDate(form.date) : 'ほかの日';
   document.querySelector('.pick').classList.toggle('on', form.dayMode === 'custom');
   const own = form.payer === form.for;
@@ -63,12 +72,17 @@ function note(text) {
   $('lcdNote').textContent = text;
 }
 
+/** 先へ進めないときの注意。見る場所も揺らす。 */
+function warn(text, where) {
+  note(text); Motion.shake(where || $('lcd'));
+}
+
 function press(k) {
   note('');
   if (k === 'del') form.amount = form.amount.slice(0, -1);
   else {
     const next = (form.amount + k).replace(/^0+/, '');
-    if (next.length > 7) return note('金額は7桁まで');
+    if (next.length > 7) return warn('金額は7桁まで');
     form.amount = next;
   }
   render();
@@ -77,16 +91,17 @@ function press(k) {
 function save() {
   form.item = $('item').value;
   if ($('save').disabled) return;
-  if (!form.amount) return note('金額を入れる');
-  if (!form.category) return note('ジャンルを選ぶ');
+  if (!form.amount) return warn('金額を入れる');
+  if (!form.category) return warn('ジャンルを選ぶ', document.querySelector('.cats'));
   const entry = {
     id: editing ? editing.seen.id : editId || crypto.randomUUID(), date: formDate(), amount: Number(form.amount), payer: form.payer, for: form.for,
     category: form.category, item: form.item, settle: form.payer === form.for ? null : form.settle
   };
   if (editing) return saveEdit(entry);
   try { outbox.put({ entry, state: 'waiting', at: Date.now() }); }
-  catch (e) { return note('この端末に保存できない。空き容量を確認する'); } // 入力は残したまま
+  catch (e) { return warn('この端末に保存できない。空き容量を確認する'); } // 入力は残したまま
   editId = null;
+  Motion.fly($('amount'), $('tape')); Motion.pop($('save'));
   form = blank(); note(''); render();
   $('item').blur();
   lastId = entry.id;
@@ -116,20 +131,21 @@ function endEdit() {
 /** 直すのは返事を待つ。つながらなければ入力を残すので、もう一度「直す」を押せばよい。 */
 async function saveEdit(entry) {
   const job = editing;
-  $('save').disabled = true; $('save').textContent = '送信中'; note('');
+  $('save').disabled = true; $('save').textContent = '送信中'; $('save').classList.add('busy'); note('');
   const r = await Core.call(link, 'entries.update', { entry, seen: job.seen });
-  $('save').disabled = false;
+  $('save').disabled = false; $('save').classList.remove('busy');
   if (editing !== job) { render(); return; }
   if (r.ok) {
     if (r.data.summary) summary = r.data.summary;
-    retape(r.data.entry, '直した'); endEdit();
+    retape(r.data.entry, '直した'); applyLocal(r.data.entry); flashId = r.data.entry.id; flashAt = 0; endEdit();
+    if (onTape && onTape.entry.id === flashId) stamped = ''; // はんこは、入力画面に戻ったときに見せる
     return openHistory(r.data.entry.date.slice(0, 7), '直した: ' + label(r.data.entry));
   }
   render();
   if (r.error.code === 'CONFLICT') {
     job.seen = r.error.entry; paintTape();
-    note('ほかで変わっていた。上が今の内容');
-  } else note(problemText(r.error, '入力は残っている'));
+    warn('ほかで変わっていた。上が今の内容');
+  } else warn(problemText(r.error, '入力は残っている'));
 }
 
 function problemText(error, more) {
@@ -180,6 +196,7 @@ function onSend(ev) {
   if (ev.type === 'saved') {
     lastCode = '';
     if (ev.data.summary) summary = ev.data.summary;
+    applyLocal(ev.data.entry);
     const twin = ev.data.similar && ev.data.similar.length;
     if (twin) twins.push({ entry: ev.data.entry, similar: ev.data.similar });
     if (!lastId || lastId === e.id) tape(e, '保存済', 'done');
@@ -192,7 +209,7 @@ function onSend(ev) {
 
 const label = e => `${shortDate(e.date)} ${e.item || e.category} ${yen(e.amount)}円`;
 
-let onTape = null;
+let onTape = null, stamped = '';
 function tape(entry, mark, kind, feed) {
   onTape = { entry, mark, kind }; paintTape(feed);
 }
@@ -205,10 +222,30 @@ function retape(entry, mark) {
 function paintTape(feed) {
   const t = editing ? { entry: editing.seen, mark: '直す前', kind: 'wait' } : onTape;
   $('stamp').hidden = !t;
+  // 履歴を見ている間に変わった分は、入力画面に戻ったときに押す
+  const key = t ? t.entry.id + t.mark : '', fresh = t && key !== stamped && !$('entry').hidden;
+  if (fresh) stamped = key;
   if (t) { $('tapeText').textContent = label(t.entry); $('stamp').textContent = t.mark; $('stamp').className = t.kind; }
   else $('tapeText').textContent = who ? `${who}の家計簿${env === 'test' ? '（テスト）' : ''}` : '金額を入れて、ジャンルを選んで、保存';
-  if (feed) { const m = $('tapeMain'); m.classList.remove('feed'); void m.offsetWidth; m.classList.add('feed'); }
+  if (feed) Motion.feed($('tapeMain'));
+  if (fresh) {
+    Motion.stamp($('stamp'));
+    if (t.kind === 'fail') Motion.shake($('tape')); else Motion.thud($('tape'));
+  }
   renderSum();
+}
+
+/** 集計の数字を、前の値から今の値まで回す。最後は必ずサーバーの値になる。 */
+let rolled = null, rollKey = '', stopRoll = () => {};
+function rollSum(el, s) {
+  const next = [summary.today.total, summary.month.total, s.amount], key = next.join() + s.from + summary.today.date;
+  const text = v => `今日 ${yen(v[0])}円　今月 ${yen(v[1])}円\n` + (s.amount ? `未精算 ${yen(v[2])}円（${s.from}→${s.to}）` : '未精算なし');
+  if (key === rollKey && el.dataset.sum) return;
+  stopRoll(); el.dataset.sum = '1';
+  const from = rolled && !$('entry').hidden ? rolled : next;
+  if (!$('entry').hidden) { rolled = next; rollKey = key; }
+  if (from === next || from.join() === next.join()) { el.textContent = text(next); return; }
+  stopRoll = Motion.tween(650, p => { el.textContent = text(next.map((n, i) => p === 1 ? n : Math.round(from[i] + (n - from[i]) * p))); });
 }
 
 function renderSum() {
@@ -216,17 +253,16 @@ function renderSum() {
   const el = $('tapeSum');
   el.classList.toggle('warn', !editing && ((left > 0 && !sending) || twins.length > 0));
   $('tapeGo').textContent = editing ? 'やめる' : '履歴 ›';
+  const sums = !editing && !(left && !sending) && !twins.length && summary;
+  if (!sums) { stopRoll(); delete el.dataset.sum; }
   if (editing) el.textContent = '下で直して「直す」を押す\nやめるときは、この紙を押す';
   else if (left && !sending) {
     el.textContent = lastCode === 'UNAUTHORIZED'
       ? `未送信 ${left}件。入力は残っている\nこのリンクは使えない。開き直してつなぎ直す`
       : `未送信 ${left}件。入力は残っている\n` + (outbox.all().some(o => o.state !== 'rejected') ? 'ここを押して再送する' : 'ここを押して直す');
   } else if (twins.length) el.textContent = '同じ日・金額・ジャンルの記録がほかにもある\nここを押して確かめる';
-  else if (summary) {
-    const s = summary.settlement;
-    el.textContent = `今日 ${yen(summary.today.total)}円　今月 ${yen(summary.month.total)}円\n` +
-      (s.amount ? `未精算 ${yen(s.amount)}円（${s.from}→${s.to}）` : '未精算なし');
-  } else el.textContent = sending ? '送信している' : '';
+  else if (summary) rollSum(el, summary.settlement);
+  else el.textContent = sending ? '送信している' : '';
 }
 
 /** サーバーが内容を受け付けなかった記録を、入力に戻す。保存されていないのでIDはそのまま使う。 */
@@ -247,6 +283,7 @@ async function start() {
     who = r.data.user; env = r.data.env;
     if (!summary) summary = r.data.summary;
     setTemplates(r.data.templates);
+    if (!month) loadMonth(Core.day().slice(0, 7)); // 履歴を押したらすぐ出せるように、先に読んでおく
   } else if (r.error.code === 'UNAUTHORIZED') {
     lastCode = 'UNAUTHORIZED'; keyDead();
   } else who = '';
