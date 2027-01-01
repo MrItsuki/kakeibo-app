@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 't2-1';
+const VERSION = 't2-2';
 const $ = id => document.getElementById(id);
 const yen = n => Number(n).toLocaleString('ja-JP');
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;

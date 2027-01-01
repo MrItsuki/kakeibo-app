@@ -2,7 +2,7 @@
   --body: #dfe6ee; --key: #fff; --edge: #b4c0cf; --ink: #1d2b45; --dim: #55637c;
   --on: #1d2b45; --save: #0f6b5c; --save-edge: #084a3f; --lcd: #cbd8c6; --shu: #c8321f; --paper: #fff;
   --num: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "Yu Gothic UI", sans-serif;
-  --gap: 8px; --h: 44px;
+  --gap: 8px; --h: 44px; --clear: 0px;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -23,7 +23,7 @@ button { touch-action: manipulation; cursor: pointer; user-select: none; -webkit
 
 /* レシート: 保存すると紙が1行送られ、はんこが「受付」から「保存済」に変わる */
 #tape {
-  border: 0; text-align: left; background: var(--paper); padding: 10px 14px 16px; margin: 0 6px; min-height: 66px; overflow: hidden;
+  border: 0; text-align: left; background: var(--paper); padding: calc(10px + var(--clear)) 14px 16px; margin: 0 6px; min-height: 66px; overflow: hidden;
   --z: 8px; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--z) 100%;
   mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--z) 100%;
 }
@@ -74,9 +74,12 @@ button { touch-action: manipulation; cursor: pointer; user-select: none; -webkit
 .pad .wide { grid-column: span 2; }
 #save { grid-column: 4; grid-row: 2 / span 3; background: var(--save); color: #fff; font-size: 21px; box-shadow: inset 0 -4px 0 var(--save-edge); }
 
+/* ホーム画面から開くと、iOSが時計のすぐ下をぼかす。紙の文字をその範囲より下に置く */
+@media (display-mode: standalone) { :root { --clear: 28px; } }
+
 @media (max-height: 700px) {
   :root { --h: 38px; --gap: 6px; }
-  #tape { min-height: 58px; padding: 4px 14px 11px; }
+  #tape { min-height: 58px; padding: calc(4px + var(--clear)) 14px 11px; }
   #tapeMain { min-height: 22px; }
   #amount { font-size: 38px; line-height: 44px; }
   .pad { grid-auto-rows: minmax(40px, 1fr); }
